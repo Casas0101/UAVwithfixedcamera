@@ -1,9 +1,21 @@
 """Configuration loading and management."""
 
+import copy
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
 import yaml
+
+
+def _deep_merge(base: Dict[str, Any], overrides: Dict[str, Any]) -> Dict[str, Any]:
+    """Recursively merge overrides into base, returning a new dict."""
+    merged = base.copy()
+    for key, value in overrides.items():
+        if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
 
 
 class ConfigDict:
@@ -39,7 +51,7 @@ class ConfigDict:
         return val
 
     def to_dict(self) -> Dict[str, Any]:
-        return object.__getattribute__(self, "_data").copy()
+        return copy.deepcopy(object.__getattribute__(self, "_data"))
 
     def __repr__(self) -> str:
         return f"ConfigDict({object.__getattribute__(self, '_data')})"
@@ -69,9 +81,9 @@ class Config:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
-        data = self._data.get(name)
-        if data is None:
+        if name not in self._data:
             raise AttributeError(f"Config has no section '{name}'")
+        data = self._data[name]
         if isinstance(data, dict):
             return ConfigDict(data)
         return data
@@ -80,19 +92,13 @@ class Config:
         return self._data.get(key, default)
 
     def to_dict(self) -> Dict[str, Any]:
-        return self._data.copy()
+        return copy.deepcopy(self._data)
 
     def override(self, overrides: Dict[str, Any]) -> "Config":
-        """Return a new Config with applied overrides (shallow merge)."""
-        merged = self._data.copy()
-        for k, v in overrides.items():
-            if isinstance(v, dict) and isinstance(merged.get(k), dict):
-                merged[k] = {**merged[k], **v}
-            else:
-                merged[k] = v
+        """Return a new Config with applied overrides (deep/recursive merge)."""
         c = Config.__new__(Config)
         c._config_path = self._config_path
-        c._data = merged
+        c._data = _deep_merge(self._data, overrides)
         return c
 
     def __repr__(self) -> str:

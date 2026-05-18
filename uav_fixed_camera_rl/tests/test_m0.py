@@ -55,6 +55,35 @@ def test_config_override():
     assert cfg2.quadrotor.mass == 1.0
 
 
+def test_config_override_deep():
+    """Verify Config.override() recursively merges nested dicts."""
+    from common.config import Config
+
+    config_path = Path(__file__).resolve().parents[1] / "config" / "base.yaml"
+    cfg = Config(config_path)
+    cfg2 = cfg.override({"camera": {"intrinsics": {"cx": 400.0}}})
+
+    # New value overridden at depth
+    assert cfg2.camera.intrinsics.cx == 400.0
+    # Sibling at same depth preserved
+    assert cfg2.camera.intrinsics.cy == 240.0
+    # Unrelated section untouched
+    assert cfg2.camera.fov_horizontal == 80.0
+    # Original unchanged
+    assert cfg.camera.intrinsics.cx == 360.0
+
+
+def test_config_deep_copies():
+    """Verify to_dict and override do not share mutable state."""
+    from common.config import Config
+
+    config_path = Path(__file__).resolve().parents[1] / "config" / "base.yaml"
+    cfg = Config(config_path)
+    d = cfg.to_dict()
+    d["quadrotor"]["mass"] = 999.0
+    assert cfg.quadrotor.mass == 1.0
+
+
 def test_config_to_dict():
     """Verify round-trip dict conversion."""
     from common.config import Config
@@ -116,6 +145,26 @@ def test_intrinsics_matrix():
     assert K[2, 2] == 1.0
 
 
+def test_camera_intrinsics_from_config():
+    """Verify CameraIntrinsics.from_config() computes fx/fy from FOV."""
+    from common.config import Config
+    from common.types import CameraIntrinsics
+
+    config_path = Path(__file__).resolve().parents[1] / "config" / "base.yaml"
+    cfg = Config(config_path)
+    ci = CameraIntrinsics.from_config(cfg.camera)
+
+    assert ci.width == 720
+    assert ci.height == 480
+    assert ci.cx == 360.0
+    assert ci.cy == 240.0
+    assert ci.fx == ci.fy  # square pixels
+    assert ci.fx > 0
+    # fx ~ (width/2) / tan(40°) = 360 / 0.8391 ≈ 429
+    assert 420.0 < ci.fx < 450.0
+    assert ci.K.shape == (3, 3)
+
+
 def test_state_copy():
     """Verify state dataclass copy() creates independent copies."""
     from common.types import QuadrotorState, TargetState
@@ -133,8 +182,11 @@ if __name__ == "__main__":
     test_config_loads()
     test_config_attr_access()
     test_config_override()
+    test_config_override_deep()
+    test_config_deep_copies()
     test_config_to_dict()
     test_types_instantiate()
     test_intrinsics_matrix()
+    test_camera_intrinsics_from_config()
     test_state_copy()
     print("All M0 tests passed.")

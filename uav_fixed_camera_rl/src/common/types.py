@@ -1,7 +1,10 @@
 """Core type definitions shared across all modules."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
-from typing import Optional
+from math import tan, radians
+from typing import Any, Dict, Optional
 import numpy as np
 
 
@@ -90,6 +93,24 @@ class CameraIntrinsics:
     width: int
     height: int
 
+    @classmethod
+    def from_config(cls, camera_cfg: Any) -> "CameraIntrinsics":
+        """Build CameraIntrinsics from a camera ConfigDict section.
+
+        Computes fx, fy from ``fov_horizontal`` and image dimensions.
+        YAML keys used:
+            fov_horizontal [deg], width [px], height [px],
+            intrinsics.cx [px], intrinsics.cy [px].
+        """
+        fov_h = camera_cfg.fov_horizontal
+        width = camera_cfg.width
+        height = camera_cfg.height
+        fx = (width / 2.0) / tan(radians(fov_h / 2.0))
+        fy = fx  # square pixels assumed
+        cx = camera_cfg.intrinsics.cx
+        cy = camera_cfg.intrinsics.cy
+        return cls(fx=fx, fy=fy, cx=cx, cy=cy, width=width, height=height)
+
     @property
     def K(self) -> np.ndarray:
         """Intrinsic matrix (3,3)."""
@@ -110,6 +131,25 @@ class CameraExtrinsics:
     """
     R_CB: np.ndarray
     p_CB: np.ndarray
+
+    @classmethod
+    def from_config(cls, camera_cfg: Any) -> "CameraExtrinsics":
+        """Build CameraExtrinsics from a camera ConfigDict section.
+
+        YAML keys used:
+            extrinsics.position [x, y, z] → p_CB [m]
+            extrinsics.rotation [roll, pitch, yaw] → R_CB via Z-Y-X Euler.
+        """
+        ext = camera_cfg.extrinsics
+        rx, ry, rz = (float(v) for v in ext.rotation)
+        cos, sin = np.cos, np.sin
+        # Z-Y-X (yaw-pitch-roll) extrinsic = Rz(yaw) @ Ry(pitch) @ Rx(roll)
+        Rx = np.array([[1, 0, 0], [0, cos(rx), -sin(rx)], [0, sin(rx), cos(rx)]])
+        Ry = np.array([[cos(ry), 0, sin(ry)], [0, 1, 0], [-sin(ry), 0, cos(ry)]])
+        Rz = np.array([[cos(rz), -sin(rz), 0], [sin(rz), cos(rz), 0], [0, 0, 1]])
+        R_CB = Rz @ Ry @ Rx
+        p_CB = np.array(ext.position, dtype=np.float64)
+        return cls(R_CB=R_CB, p_CB=p_CB)
 
 
 @dataclass
