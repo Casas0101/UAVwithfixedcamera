@@ -41,8 +41,8 @@ camera:
     cx: 360.0
     cy: 240.0
   extrinsics:
-    position: [0.0, 0.0, -0.1]           # p_CB [m] - camera behind body center
-    rotation: [0.0, -0.2618, 0.0]         # R_CB euler [roll, pitch, yaw], pitch=-15deg
+    position: [0.0, 0.0, -0.1]           # p_CB [m]
+    rotation: [3.14159, 1.309, 3.14159]   # R_CB Z-Y-X euler [roll=180deg, pitch=75deg, yaw=180deg] → camera x-axis=body-forward, tilted 15deg below horizontal
   distortion: {k1: 0.0, k2: 0.0, p1: 0.0, p2: 0.0}
 
 # ---- Target Motion ----

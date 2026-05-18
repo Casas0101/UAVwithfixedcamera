@@ -98,8 +98,15 @@ class ImagingQualityEvaluator:
     # ---- public API ---------------------------------------------------------
 
     def set_initial_area(self, A_px_initial: float) -> None:
-        """Compute absolute A_min threshold from initial pixel area and ratio."""
-        self._A_min = float(A_px_initial * self._A_min_ratio)
+        """Compute absolute A_min threshold from initial pixel area and ratio.
+
+        Falls back to an estimate at 20 m reference distance if A_px_initial ≤ 0.
+        """
+        if A_px_initial is not None and A_px_initial > 0:
+            self._A_min = float(A_px_initial * self._A_min_ratio)
+        else:
+            ref_A_px = self._fx * self._fy * self._A_T / (20.0 * 20.0)
+            self._A_min = float(ref_A_px * self._A_min_ratio)
 
     def evaluate(
         self,
