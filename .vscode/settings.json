@@ -1,0 +1,5 @@
+{
+    "python.analysis.extraPaths": [
+        "./uav_fixed_camera_rl/src"
+    ]
+}
