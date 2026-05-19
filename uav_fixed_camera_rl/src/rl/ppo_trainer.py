@@ -73,16 +73,20 @@ class PPOTrainer:
     def train(self) -> dict[str, list]:
         env = self._env
         total_step = 0
-        history: dict[str, list[float]] = {"step": [], "eval_return": []}
+        history: dict[str, list[float]] = {
+            "step": [], "actor_loss": [], "critic_loss": [],
+            "eval_return": [], "loss_step": [],
+        }
 
         while total_step < self._total_steps:
-            # Collect rollout
             rollout = self._collect_rollout()
             total_step += len(rollout["obs"])
 
-            # Update for K epochs
             for _ in range(self._ppo_epochs):
-                self._update(rollout)
+                loss_info = self._update(rollout)
+                history["loss_step"].append(total_step)
+                history["actor_loss"].append(loss_info["actor_loss"])
+                history["critic_loss"].append(loss_info["critic_loss"])
 
             if total_step % self._eval_freq < self._rollout_steps:
                 eval_return = self._evaluate()

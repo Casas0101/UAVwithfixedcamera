@@ -200,12 +200,17 @@ def test_ppo_actions_in_bounds():
 
 
 def test_ppo_training_loop_no_crash():
-    """Short PPO training must complete and record eval returns."""
+    """Short PPO training must complete and record eval returns + finite losses."""
     from rl.ppo_trainer import PPOTrainer
     env, cfg = _make_train_env(total_steps=200, eval_frequency=180)
     trainer = PPOTrainer(cfg, env, rollout_steps=64, ppo_epochs=2)
     history = trainer.train()
     assert len(history["eval_return"]) >= 1
+    # PPO losses must be recorded and finite
+    assert len(history["actor_loss"]) > 0
+    assert np.isfinite(history["actor_loss"]).all()
+    assert np.isfinite(history["critic_loss"]).all()
+    assert len(history["loss_step"]) == len(history["actor_loss"])
 
 
 # =============================================================================

@@ -144,6 +144,7 @@ class PythonMockQuadEnv(gym.Env):
         env_cfg = config.env
         self._beta = float(getattr(env_cfg, "action_smoothing_beta", 0.6))
         self._accel_scale = float(getattr(env_cfg, "desired_acceleration_scale", 2.0))
+        self._action_clip = float(getattr(env_cfg, "action_clip", 1.0))
 
     # ---- public: observation builder injection ---------------------------------
 
@@ -224,7 +225,7 @@ class PythonMockQuadEnv(gym.Env):
             raise ValueError(f"Action must have 4 elements, got {act.size}")
 
         # Enforce action bounds
-        act = np.clip(act, -1.0, 1.0)
+        act = np.clip(act, -self._action_clip, self._action_clip)
 
         # ---- 1. Decode action ---------------------------------------------------
         vx_d_raw = float(act[0] * self._cfg.quadrotor.max_velocity)
