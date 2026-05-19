@@ -39,6 +39,8 @@ class QuadrotorDynamics:
         J: np.ndarray,
         dt: float,
         integration: str = "rk4",
+        max_velocity: float = 20.0,
+        max_angular_velocity: float = 10.0,
     ):
         self._m = float(mass)
         self._J = np.asarray(J, dtype=np.float64)
@@ -47,6 +49,8 @@ class QuadrotorDynamics:
         self._J_inv = np.linalg.inv(self._J)
         self._dt = float(dt)
         self._integration = integration.lower()
+        self._v_max = float(max_velocity)
+        self._omega_max = float(max_angular_velocity)
 
     @classmethod
     def from_config(cls, quad_cfg: Any, dt: float = 0.02) -> "QuadrotorDynamics":
@@ -62,8 +66,10 @@ class QuadrotorDynamics:
     def step(self, state: QuadrotorState, f: float, tau: np.ndarray) -> QuadrotorState:
         """Forward-integrate one time-step."""
         if self._integration == "rk4":
-            return self._rk4_step(state, f, tau)
-        return self._euler_step(state, f, tau)
+            new_state = self._rk4_step(state, f, tau)
+        else:
+            new_state = self._euler_step(state, f, tau)
+        return self._clip_state(new_state)
 
     # ---- integrator variants ------------------------------------------------
 
@@ -125,10 +131,33 @@ class QuadrotorDynamics:
         Omega_dot = self._J_inv @ (tau - np.cross(Omega, self._J @ Omega))
         return p_dot, v_dot, R_dot, Omega_dot
 
+    def _clip_state(self, state: QuadrotorState) -> QuadrotorState:
+        """Clip velocity and angular velocity to safe ranges."""
+        v_norm = float(np.linalg.norm(state.v_U))
+        if v_norm > self._v_max:
+            state.v_U = state.v_U * (self._v_max / v_norm)
+        omega_norm = float(np.linalg.norm(state.Omega_U))
+        if omega_norm > self._omega_max:
+            state.Omega_U = state.Omega_U * (self._omega_max / omega_norm)
+        # Replace NaN/Inf with zeros
+        if not np.isfinite(state.p_U).all():
+            state.p_U = np.zeros(3, dtype=np.float64)
+        if not np.isfinite(state.v_U).all():
+            state.v_U = np.zeros(3, dtype=np.float64)
+        if not np.isfinite(state.R_U).all():
+            state.R_U = np.eye(3, dtype=np.float64)
+        if not np.isfinite(state.Omega_U).all():
+            state.Omega_U = np.zeros(3, dtype=np.float64)
+        return state
+
     @staticmethod
     def _project_so3(M: np.ndarray) -> np.ndarray:
-        """Project a 3×3 matrix onto SO(3) via SVD."""
-        U, _, Vt = np.linalg.svd(M)
+        """Project a 3×3 matrix onto SO(3) via SVD with NaN guard."""
+        M_finite = np.nan_to_num(M, nan=0.0, posinf=1e6, neginf=-1e6)
+        try:
+            U, _, Vt = np.linalg.svd(M_finite)
+        except np.linalg.LinAlgError:
+            return np.eye(3, dtype=np.float64)
         R = U @ Vt
         if np.linalg.det(R) < 0:
             U[:, -1] *= -1
