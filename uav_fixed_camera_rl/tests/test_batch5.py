@@ -146,6 +146,8 @@ def test_sac_training_loop_no_crash():
     assert len(history["actor_loss"]) > 0
     assert np.isfinite(history["actor_loss"]).all()
     assert np.isfinite(history["critic_loss"]).all()
+    assert len(history["loss_step"]) == len(history["actor_loss"])
+    assert history["loss_step"][0] >= 100  # after warmup
     # Warmup scale dampens early random actions
     env2, cfg2 = _make_train_env(start_steps=100, total_steps=110)
     trainer2 = SACTrainer(cfg2, env2)

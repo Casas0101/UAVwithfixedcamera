@@ -77,6 +77,32 @@ def test_dynamics_so3_projection():
     assert np.isclose(np.linalg.det(R), 1.0, atol=1e-8)
 
 
+def test_dynamics_gram_schmidt_nan():
+    """Gram-Schmidt SO(3) must safely handle NaN/Inf inputs."""
+    from env.quadrotor_dynamics import QuadrotorDynamics
+
+    for bad in [
+        np.full((3, 3), np.nan),
+        np.full((3, 3), np.inf),
+        np.full((3, 3), -np.inf),
+        np.zeros((3, 3)),
+        np.full((3, 3), 1e12),
+    ]:
+        R = QuadrotorDynamics._gram_schmidt_so3(bad)
+        assert np.isfinite(R).all(), f"Failed on {bad[0,0]}"
+        assert np.allclose(R @ R.T, np.eye(3), atol=1e-8)
+
+
+def test_dynamics_gram_schmidt_degenerate():
+    """Gram-Schmidt SO(3) must handle linearly dependent columns."""
+    from env.quadrotor_dynamics import QuadrotorDynamics
+
+    M = np.column_stack([np.ones(3), np.ones(3) * 2, np.ones(3) * 3])
+    R = QuadrotorDynamics._gram_schmidt_so3(M)
+    assert np.isfinite(R).all()
+    assert np.allclose(R @ R.T, np.eye(3), atol=1e-8)
+
+
 def test_dynamics_from_config():
     from common.config import Config
     from env.quadrotor_dynamics import QuadrotorDynamics
@@ -314,6 +340,8 @@ if __name__ == "__main__":
     test_dynamics_euler_vs_rk4()
     test_dynamics_thrust_up()
     test_dynamics_so3_projection()
+    test_dynamics_gram_schmidt_nan()
+    test_dynamics_gram_schmidt_degenerate()
     test_dynamics_from_config()
     test_env_reset_completes()
     test_env_step_completes()

@@ -42,10 +42,11 @@ class ReplayBuffer:
         self._size = min(self._size + 1, self._capacity)
 
     def sample(self, batch_size: int) -> dict[str, torch.Tensor]:
-        if self._size == 0:
-            raise ValueError("ReplayBuffer is empty, cannot sample.")
-        effective_size = min(self._size, self._capacity)
-        indices = np.random.randint(0, effective_size, size=batch_size)
+        if self._size < batch_size:
+            raise ValueError(
+                f"ReplayBuffer has {self._size} samples, need at least {batch_size}"
+            )
+        indices = np.random.randint(0, self._size, size=batch_size)
         return {
             "obs": torch.as_tensor(self._obs[indices], dtype=torch.float32),
             "action": torch.as_tensor(self._action[indices], dtype=torch.float32),

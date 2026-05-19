@@ -12,6 +12,8 @@ env:
   dt: 0.02              # simulation step (50 Hz)
   max_episode_steps: 1000
   seed: 42
+  action_smoothing_beta: 0.6          # velocity/yaw-rate first-order smoothing
+  desired_acceleration_scale: 2.0     # max a_d as multiple of max_acceleration_xy
 
 # ---- Quadrotor Dynamics ----
 quadrotor:

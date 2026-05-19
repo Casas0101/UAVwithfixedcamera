@@ -96,6 +96,7 @@ class SACTrainer:
         episode = 0
         history: dict[str, list[float]] = {
             "step": [], "actor_loss": [], "critic_loss": [], "alpha": [], "eval_return": [],
+            "loss_step": [],
         }
 
         while total_step < self._total_steps:
@@ -124,6 +125,7 @@ class SACTrainer:
                 # Training step
                 if total_step >= self._start_steps and self._buffer.ready(self._batch_size):
                     loss_info = self._update()
+                    history["loss_step"].append(total_step)
                     history["actor_loss"].append(loss_info["actor_loss"])
                     history["critic_loss"].append(loss_info["critic_loss"])
                     history["alpha"].append(loss_info["alpha"])

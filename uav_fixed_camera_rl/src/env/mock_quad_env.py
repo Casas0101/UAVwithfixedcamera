@@ -140,6 +140,11 @@ class PythonMockQuadEnv(gym.Env):
         self._use_ppo = str(rl.algorithm).lower() == "ppo"
         self._p_d_max = 200.0       # max position offset before clamping
 
+        # Action / trajectory smoothing
+        env_cfg = config.env
+        self._beta = float(getattr(env_cfg, "action_smoothing_beta", 0.6))
+        self._accel_scale = float(getattr(env_cfg, "desired_acceleration_scale", 2.0))
+
     # ---- public: observation builder injection ---------------------------------
 
     def set_obs_builder(self, builder: ObservationBuilder) -> None:
@@ -218,13 +223,25 @@ class PythonMockQuadEnv(gym.Env):
         if act.size != 4:
             raise ValueError(f"Action must have 4 elements, got {act.size}")
 
-        # ---- 1. Decode action ---------------------------------------------------
-        vx_d = float(act[0] * self._cfg.quadrotor.max_velocity)
-        vy_d = float(act[1] * self._cfg.quadrotor.max_velocity)
-        vz_d = float(act[2] * self._cfg.quadrotor.max_vertical_velocity)
-        psi_dot = float(act[3] * self._cfg.quadrotor.max_angular_velocity)
+        # Enforce action bounds
+        act = np.clip(act, -1.0, 1.0)
 
-        # ---- 2. Update desired trajectory ---------------------------------------
+        # ---- 1. Decode action ---------------------------------------------------
+        vx_d_raw = float(act[0] * self._cfg.quadrotor.max_velocity)
+        vy_d_raw = float(act[1] * self._cfg.quadrotor.max_velocity)
+        vz_d_raw = float(act[2] * self._cfg.quadrotor.max_vertical_velocity)
+        psi_dot_raw = float(act[3] * self._cfg.quadrotor.max_angular_velocity)
+
+        # ---- 2. Update desired trajectory (with smoothing) -----------------------
+        if hasattr(self, "_v_d_prev"):
+            vx_d = self._beta * self._v_d_prev[0] + (1.0 - self._beta) * vx_d_raw
+            vy_d = self._beta * self._v_d_prev[1] + (1.0 - self._beta) * vy_d_raw
+            vz_d = self._beta * self._v_d_prev[2] + (1.0 - self._beta) * vz_d_raw
+            psi_dot = self._beta * self._psi_dot_d + (1.0 - self._beta) * psi_dot_raw
+        else:
+            vx_d, vy_d, vz_d = vx_d_raw, vy_d_raw, vz_d_raw
+            psi_dot = psi_dot_raw
+
         self._v_d = np.array([vx_d, vy_d, vz_d], dtype=np.float64)
         self._p_d = self._p_d + self._v_d * self._dt
         self._psi_dot_d = psi_dot
@@ -233,9 +250,13 @@ class PythonMockQuadEnv(gym.Env):
         # Clamp desired position
         self._p_d = np.clip(self._p_d, -self._p_d_max, self._p_d_max)
 
-        # desired acceleration (finite-difference from previous velocity)
+        # Desired acceleration (finite-difference, clamped)
         if hasattr(self, "_v_d_prev"):
             a_d = (self._v_d - self._v_d_prev) / self._dt
+            a_norm = float(np.linalg.norm(a_d))
+            a_max = self._cfg.quadrotor.max_acceleration_xy * self._accel_scale
+            if a_norm > a_max:
+                a_d = a_d * (a_max / a_norm)
         else:
             a_d = np.zeros(3)
         self._v_d_prev = self._v_d.copy()

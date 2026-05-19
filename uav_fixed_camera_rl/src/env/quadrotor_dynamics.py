@@ -86,28 +86,31 @@ class QuadrotorDynamics:
         p, v, R, Omega = state.p_U, state.v_U, state.R_U, state.Omega_U
         h = self._dt
 
+        # Clamp Omega at entry
+        Omega = np.clip(Omega, -self._omega_max, self._omega_max)
+
         # k1
         k1_p, k1_v, k1_R, k1_Omega = self._state_derivative(p, v, R, Omega, f, tau)
-        # k2 — project intermediate R to SO(3) before next derivative
+        # k2
+        Omega_k2 = np.clip(Omega + 0.5 * h * k1_Omega, -self._omega_max, self._omega_max)
         R_k2_in = self._project_so3(R + 0.5 * h * k1_R)
         k2_p, k2_v, k2_R, k2_Omega = self._state_derivative(
             p + 0.5 * h * k1_p, v + 0.5 * h * k1_v,
-            R_k2_in, Omega + 0.5 * h * k1_Omega,
-            f, tau,
+            R_k2_in, Omega_k2, f, tau,
         )
         # k3
+        Omega_k3 = np.clip(Omega + 0.5 * h * k2_Omega, -self._omega_max, self._omega_max)
         R_k3_in = self._project_so3(R + 0.5 * h * k2_R)
         k3_p, k3_v, k3_R, k3_Omega = self._state_derivative(
             p + 0.5 * h * k2_p, v + 0.5 * h * k2_v,
-            R_k3_in, Omega + 0.5 * h * k2_Omega,
-            f, tau,
+            R_k3_in, Omega_k3, f, tau,
         )
         # k4
+        Omega_k4 = np.clip(Omega + h * k3_Omega, -self._omega_max, self._omega_max)
         R_k4_in = self._project_so3(R + h * k3_R)
         k4_p, k4_v, k4_R, k4_Omega = self._state_derivative(
             p + h * k3_p, v + h * k3_v,
-            R_k4_in, Omega + h * k3_Omega,
-            f, tau,
+            R_k4_in, Omega_k4, f, tau,
         )
 
         p_next = p + (h / 6.0) * (k1_p + 2.0 * k2_p + 2.0 * k3_p + k4_p)
@@ -128,11 +131,28 @@ class QuadrotorDynamics:
         f: float,
         tau: np.ndarray,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        # Guard against non-finite inputs in training hot-path
+        if not np.isfinite(R).all():
+            R = np.eye(3, dtype=np.float64)
+        if not np.isfinite(Omega).all():
+            Omega = np.zeros(3, dtype=np.float64)
+
         p_dot = v.copy()
         v_dot = -self.GRAVITY * self.E3 + (f / self._m) * (R @ self.E3)
         R_dot = R @ _hat(Omega)
         Omega_dot = self._J_inv @ (tau - np.cross(Omega, self._J @ Omega))
+
+        # Clamp Omega_dot magnitude
+        omega_dot_norm = float(np.linalg.norm(Omega_dot))
+        if omega_dot_norm > self._omega_max * 20.0:
+            Omega_dot = Omega_dot * (self._omega_max * 20.0 / omega_dot_norm)
+
         return p_dot, v_dot, R_dot, Omega_dot
+
+    @staticmethod
+    def _project_so3(M: np.ndarray) -> np.ndarray:
+        """Gram-Schmidt projection onto SO(3) — no SVD, no MKL abort risk."""
+        return QuadrotorDynamics._gram_schmidt_so3(M)
 
     def _clip_state(self, state: QuadrotorState) -> QuadrotorState:
         """Clip velocity and angular velocity to safe ranges."""
@@ -154,36 +174,26 @@ class QuadrotorDynamics:
         return state
 
     @staticmethod
-    def _project_so3(M: np.ndarray) -> np.ndarray:
-        """Project a 3×3 matrix onto SO(3) via SVD with NaN guard and fallback."""
-        # Sanitize extreme values that can trigger low-level SVD abort
-        M = np.nan_to_num(M, nan=0.0, posinf=1e3, neginf=-1e3)
-        M = np.clip(M, -1e4, 1e4)
-        try:
-            U, s, Vt = np.linalg.svd(M)
-        except (np.linalg.LinAlgError, ValueError):
-            # Fallback: Gram-Schmidt orthogonalization of columns
-            return QuadrotorDynamics._gram_schmidt_so3(M)
-        R = U @ Vt
-        if np.linalg.det(R) < 0:
-            U[:, -1] *= -1
-            R = U @ Vt
-        if not np.isfinite(R).all():
-            return QuadrotorDynamics._gram_schmidt_so3(M)
-        return R
-
-    @staticmethod
     def _gram_schmidt_so3(M: np.ndarray) -> np.ndarray:
-        """Gram-Schmidt SO(3) projection — always succeeds."""
-        M = np.nan_to_num(M, nan=0.0, posinf=0.0, neginf=0.0)
-        M = np.clip(M, -1e4, 1e4)
+        """Gram-Schmidt SO(3) projection — always succeeds, no SVD."""
+        if not np.isfinite(M).all():
+            return np.eye(3, dtype=np.float64)
         b1 = M[:, 0].copy()
         b2 = M[:, 1].copy()
-        b1 = b1 / (np.linalg.norm(b1) + 1e-12)
+        n1 = np.linalg.norm(b1)
+        if n1 < 1e-12:
+            return np.eye(3, dtype=np.float64)
+        b1 = b1 / n1
         b2 = b2 - b1 * np.dot(b1, b2)
-        b2 = b2 / (np.linalg.norm(b2) + 1e-12)
+        n2 = np.linalg.norm(b2)
+        if n2 < 1e-12:
+            return np.eye(3, dtype=np.float64)
+        b2 = b2 / n2
         b3 = np.cross(b1, b2)
-        b3 = b3 / (np.linalg.norm(b3) + 1e-12)
+        n3 = np.linalg.norm(b3)
+        if n3 < 1e-12:
+            return np.eye(3, dtype=np.float64)
+        b3 = b3 / n3
         return np.column_stack([b1, b2, b3])
 
 
