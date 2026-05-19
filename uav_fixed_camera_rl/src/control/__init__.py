@@ -6,3 +6,4 @@ from .so3_controller import (
     hat,
     vee,
 )
+from .baselines import BaselineA, BaselineB, BaselineC
