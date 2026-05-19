@@ -69,43 +69,39 @@ class GaussianPolicy(nn.Module):
     def sample(
         self, obs: torch.Tensor, deterministic: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Raw (unsquashed) Gaussian sample — returns z, log π(z|s)."""
         mean, log_std = self.forward(obs)
         std = log_std.exp()
         if deterministic:
-            return mean, mean  # second return acts as a dummy log_prob placeholder
+            return mean, mean
         dist = Normal(mean, std)
         z = dist.rsample()
         log_prob = dist.log_prob(z).sum(dim=-1, keepdim=True)
         return z, log_prob
 
+    def _dist(self, obs: torch.Tensor) -> Normal:
+        mean, log_std = self.forward(obs)
+        return Normal(mean, log_std.exp())
 
-class SACPolicy(GaussianPolicy):
-    """SAC policy with tanh squashing and log-prob correction.
-
-    Inherits the MLP backbone from GaussianPolicy and adds:
-      - Tanh squashing:  a = tanh(z)
-      - Log-prob correction for squashing.
-    """
-
-    def sample(
+    def sample_squashed(
         self, obs: torch.Tensor, deterministic: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Squashed Gaussian sample: a = tanh(z), log π(a|s) with correction."""
         mean, log_std = self.forward(obs)
         std = log_std.exp()
-
         if deterministic:
             return torch.tanh(mean), torch.zeros(mean.size(0), 1, device=mean.device)
-
         dist = Normal(mean, std)
-        z = dist.rsample()                         # unbounded sample
-        a = torch.tanh(z)                          # squashed action
-        # log-prob correction for tanh squashing
+        z = dist.rsample()
+        a = torch.tanh(z)
         log_prob = dist.log_prob(z).sum(dim=-1, keepdim=True)
         log_prob = log_prob - torch.log(1.0 - a.pow(2) + 1e-6).sum(dim=-1, keepdim=True)
         return a, log_prob
 
-    def log_prob(self, obs: torch.Tensor, action: torch.Tensor) -> torch.Tensor:
-        """Compute log π(a|s) for a given action (used in SAC actor loss)."""
+    def log_prob_squashed(
+        self, obs: torch.Tensor, action: torch.Tensor,
+    ) -> torch.Tensor:
+        """Log π(a|s) for a squashed action, with tanh correction."""
         mean, log_std = self.forward(obs)
         std = log_std.exp()
         dist = Normal(mean, std)
@@ -113,6 +109,18 @@ class SACPolicy(GaussianPolicy):
         log_prob = dist.log_prob(z).sum(dim=-1, keepdim=True)
         log_prob = log_prob - torch.log(1.0 - action.pow(2) + 1e-6).sum(dim=-1, keepdim=True)
         return log_prob
+
+
+class SACPolicy(GaussianPolicy):
+    """SAC policy — delegates to base squashed sampling."""
+
+    def sample(
+        self, obs: torch.Tensor, deterministic: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        return self.sample_squashed(obs, deterministic)
+
+    def log_prob(self, obs: torch.Tensor, action: torch.Tensor) -> torch.Tensor:
+        return self.log_prob_squashed(obs, action)
 
 
 class QNetwork(nn.Module):

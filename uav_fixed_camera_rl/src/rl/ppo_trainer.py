@@ -99,9 +99,11 @@ class PPOTrainer:
 
     def select_action(self, obs: np.ndarray, deterministic: bool = False) -> np.ndarray:
         with torch.no_grad():
-            mean, _ = self._actor.forward(torch.as_tensor(obs, dtype=torch.float32).unsqueeze(0))
-        action = torch.tanh(mean) if not deterministic else torch.tanh(mean)  # clamp to [-1,1] implicitly
-        return torch.clamp(action.squeeze(0), -1.0, 1.0).cpu().numpy()
+            a, _ = self._actor.sample_squashed(
+                torch.as_tensor(obs, dtype=torch.float32).unsqueeze(0),
+                deterministic=deterministic,
+            )
+        return torch.clamp(a.squeeze(0), -1.0, 1.0).cpu().numpy()
 
     # ---- internal -----------------------------------------------------------
 
@@ -114,13 +116,7 @@ class PPOTrainer:
         for _ in range(self._rollout_steps):
             with torch.no_grad():
                 obs_t = torch.as_tensor(obs, dtype=torch.float32).unsqueeze(0)
-                mean, log_std = self._actor.forward(obs_t)
-                std = log_std.exp()
-                dist = torch.distributions.Normal(mean, std)
-                z = dist.rsample()
-                a = torch.tanh(z)
-                log_p_z = dist.log_prob(z).sum(dim=-1, keepdim=True)
-                log_p = log_p_z - torch.log(1.0 - a.pow(2) + 1e-6).sum(dim=-1, keepdim=True)
+                a, log_p = self._actor.sample_squashed(obs_t)
                 value = self._critic(obs_t)
 
             action = a.squeeze(0).cpu().numpy()
@@ -164,21 +160,17 @@ class PPOTrainer:
         advantages = rollout["advantages"]
         advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
 
-        # Compute log_prob for stored action with tanh correction
-        mean, log_std = self._actor.forward(obs)
-        std = log_std.exp()
-        dist = torch.distributions.Normal(mean, std)
-        z = torch.atanh(action.clamp(-0.999, 0.999))
-        log_prob = dist.log_prob(z).sum(dim=-1, keepdim=True)
-        log_prob = log_prob - torch.log(1.0 - action.pow(2) + 1e-6).sum(dim=-1, keepdim=True)
+        # log_prob for stored action via shared squashed-policy API
+        log_prob = self._actor.log_prob_squashed(obs, action)
 
         ratio = (log_prob - log_prob_old).exp()
         surr1 = ratio * advantages
         surr2 = torch.clamp(ratio, 1.0 - self._clip_eps, 1.0 + self._clip_eps) * advantages
         actor_loss = -torch.min(surr1, surr2).mean()
 
-        # Entropy bonus
-        entropy = dist.entropy().sum(dim=-1, keepdim=True).mean()
+        # Entropy bonus (unsquashed Normal approximation)
+        _, log_std = self._actor.forward(obs)
+        entropy = (log_std + 0.5 * np.log(2.0 * np.pi * np.e)).sum(dim=-1, keepdim=True).mean()
 
         # Critic loss
         values = self._critic(obs)
