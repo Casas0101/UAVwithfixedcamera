@@ -88,22 +88,25 @@ class QuadrotorDynamics:
 
         # k1
         k1_p, k1_v, k1_R, k1_Omega = self._state_derivative(p, v, R, Omega, f, tau)
-        # k2
+        # k2 — project intermediate R to SO(3) before next derivative
+        R_k2_in = self._project_so3(R + 0.5 * h * k1_R)
         k2_p, k2_v, k2_R, k2_Omega = self._state_derivative(
             p + 0.5 * h * k1_p, v + 0.5 * h * k1_v,
-            R + 0.5 * h * k1_R, Omega + 0.5 * h * k1_Omega,
+            R_k2_in, Omega + 0.5 * h * k1_Omega,
             f, tau,
         )
         # k3
+        R_k3_in = self._project_so3(R + 0.5 * h * k2_R)
         k3_p, k3_v, k3_R, k3_Omega = self._state_derivative(
             p + 0.5 * h * k2_p, v + 0.5 * h * k2_v,
-            R + 0.5 * h * k2_R, Omega + 0.5 * h * k2_Omega,
+            R_k3_in, Omega + 0.5 * h * k2_Omega,
             f, tau,
         )
         # k4
+        R_k4_in = self._project_so3(R + h * k3_R)
         k4_p, k4_v, k4_R, k4_Omega = self._state_derivative(
             p + h * k3_p, v + h * k3_v,
-            R + h * k3_R, Omega + h * k3_Omega,
+            R_k4_in, Omega + h * k3_Omega,
             f, tau,
         )
 
@@ -152,17 +155,36 @@ class QuadrotorDynamics:
 
     @staticmethod
     def _project_so3(M: np.ndarray) -> np.ndarray:
-        """Project a 3×3 matrix onto SO(3) via SVD with NaN guard."""
-        M_finite = np.nan_to_num(M, nan=0.0, posinf=1e6, neginf=-1e6)
+        """Project a 3×3 matrix onto SO(3) via SVD with NaN guard and fallback."""
+        # Sanitize extreme values that can trigger low-level SVD abort
+        M = np.nan_to_num(M, nan=0.0, posinf=1e3, neginf=-1e3)
+        M = np.clip(M, -1e4, 1e4)
         try:
-            U, _, Vt = np.linalg.svd(M_finite)
-        except np.linalg.LinAlgError:
-            return np.eye(3, dtype=np.float64)
+            U, s, Vt = np.linalg.svd(M)
+        except (np.linalg.LinAlgError, ValueError):
+            # Fallback: Gram-Schmidt orthogonalization of columns
+            return QuadrotorDynamics._gram_schmidt_so3(M)
         R = U @ Vt
         if np.linalg.det(R) < 0:
             U[:, -1] *= -1
             R = U @ Vt
+        if not np.isfinite(R).all():
+            return QuadrotorDynamics._gram_schmidt_so3(M)
         return R
+
+    @staticmethod
+    def _gram_schmidt_so3(M: np.ndarray) -> np.ndarray:
+        """Gram-Schmidt SO(3) projection — always succeeds."""
+        M = np.nan_to_num(M, nan=0.0, posinf=0.0, neginf=0.0)
+        M = np.clip(M, -1e4, 1e4)
+        b1 = M[:, 0].copy()
+        b2 = M[:, 1].copy()
+        b1 = b1 / (np.linalg.norm(b1) + 1e-12)
+        b2 = b2 - b1 * np.dot(b1, b2)
+        b2 = b2 / (np.linalg.norm(b2) + 1e-12)
+        b3 = np.cross(b1, b2)
+        b3 = b3 / (np.linalg.norm(b3) + 1e-12)
+        return np.column_stack([b1, b2, b3])
 
 
 def _hat(v: np.ndarray) -> np.ndarray:
